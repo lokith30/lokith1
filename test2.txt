@@ -1,1 +1,2 @@
 the test2.txt is successfully added in github 
+setup completed !
