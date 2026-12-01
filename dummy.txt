@@ -1,1 +1,2 @@
 this is dummy file
+then any modification is occurs while add > commit > push 
