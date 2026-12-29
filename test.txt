@@ -1,3 +1,0 @@
-test.txt.file
-test.txt is added 
-the changes as been occurs 
