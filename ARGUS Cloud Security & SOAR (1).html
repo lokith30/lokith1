@@ -1,0 +1,231 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ARGUS Cloud Security &amp; SOAR</title>
+<meta name="claude:search" content="A demo AWS security operations dashboard. View servers, threat findings and automated responses, and approve or reject high-risk actions. Dark SOC console with a light theme option.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.26.4/babel.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/js/brands.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/js/fontawesome.min.js"></script>
+<style>
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+body{margin:0;font-family:"JetBrains Mono",ui-monospace,monospace;background:var(--bg,#030407);color:var(--fg,#e6edf7)}
+.app{--bg:#030407;--card:rgba(8,13,27,.78);--line:rgba(0,217,255,.18);--fg:#F5F7FA;--mut:#9aa8c3;--acc:#FF8A24;--pill:linear-gradient(120deg,#FFC46B,#FF8A24);--ink:#030407;background:radial-gradient(1px 1px at 20% 30%,#fff7,transparent 100%) 0 0/190px 170px,radial-gradient(1px 1px at 70% 80%,#00d9ff88,transparent 100%) 0 0/260px 230px,radial-gradient(ellipse at 50% 115%,#ff8a2440,transparent 55%),radial-gradient(ellipse at 90% -10%,#132447,transparent 55%),var(--bg);color:var(--fg);min-height:100vh}
+.app.light{--bg:#fff7f1;--card:#fff;--line:#f1d3c0;--fg:#210f06;--mut:#80574a;--acc:#c2570c;--pill:#030103;--ink:#fff}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;backdrop-filter:blur(12px)}
+button,input,.t{transition:all .2s ease}button:active{transform:scale(.96)}:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@keyframes page{from{opacity:0;transform:translateY(8px)}}.page{animation:page .25s ease}
+@keyframes row{from{opacity:0;transform:translateX(40px)}}@keyframes glow{30%{background:rgba(239,68,68,.35)}}
+.new{animation:row .25s ease,glow .3s ease .2s 3}
+@keyframes draw{from{stroke-dashoffset:1}}.draw{stroke-dasharray:1;animation:draw .3s ease-out}
+@keyframes shake{25%{transform:rotate(18deg)}50%{transform:rotate(-14deg)}75%{transform:rotate(8deg)}}.shake{animation:shake .3s}
+@keyframes squash{40%{transform:scale(1.35,.7)}70%{transform:scale(.85,1.15)}}.squash{animation:squash .3s}
+@keyframes spin{to{transform:rotate(360deg)}}.spin{animation:spin .3s linear infinite}
+.off *{animation:none!important;transition:none!important}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.hero{min-height:100vh;display:flex;flex-direction:column;position:relative;overflow:hidden;isolation:isolate}
+.hero:before{content:"";position:absolute;z-index:-1;left:-20%;right:-20%;bottom:-32vh;height:72vh;border-radius:50%;background:radial-gradient(closest-side,#fff0c0,#ff9628 30%,#d6560e 52%,#822606 70%,transparent);filter:blur(20px)}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}}.rise{animation:rise .3s ease both}
+.login{position:relative;isolation:isolate;min-height:100vh;min-height:100svh;display:flex;flex-direction:column;justify-content:space-between;text-align:center;padding:24px 16px;overflow:hidden}
+.login h1{text-shadow:0 0 24px #000,0 0 40px #ff8a2455}.login header,.login footer{text-shadow:0 1px 8px #000}
+@keyframes enter{from{opacity:0}}main{animation:enter .3s ease}
+nav button:hover{text-shadow:0 0 10px var(--acc);box-shadow:inset 2px 0 var(--acc)}
+.card:not(.fixed):not(.absolute):hover{box-shadow:0 0 28px rgba(0,217,255,.12)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:9px;background:currentColor;box-shadow:0 0 10px currentColor;margin-right:8px;animation:pulse 1.8s infinite}
+@keyframes pulse{50%{opacity:.45}}@keyframes grow{from{transform:scaleX(0)}}.grow{transform-origin:left;animation:grow .3s ease-out}
+@supports (animation-timeline:view()){.page>.card,.page .grid>*{animation:enter linear both;animation-timeline:view();animation-range:entry 0% entry 40%}}
+</style></head><body><div id="root"></div>
+<script type="text/plain" id="src">
+const {useState,useEffect,useRef}=React;
+type Sev='low'|'medium'|'high';
+type Finding={id:number;title:string;sev:Sev;resource:string;time:string;fresh?:boolean};
+type Log={id:number;threat:string;action:string;result:string;time:string};
+type Pending={id:number;threat:string;action:string;resource:string};
+
+/* ===== DEMO DATA: replace this object with real API calls ===== */
+const demoApi={
+ servers:[['web-prod-01','Running',42,61,'Secure','i-0a1 · t3.medium · ap-south-1a'],['api-prod-02','Running',88,74,'At risk','i-0b2 · m5.large · ap-south-1b'],['db-primary','Running',37,69,'Secure','i-0c3 · r5.large · ap-south-1a'],['batch-worker','Stopped',0,0,'Secure','i-0d4 · t3.small · ap-south-1c'],['bastion-host','Running',12,28,'Watch','i-0e5 · t3.micro · ap-south-1a']] as [string,string,number,number,string,string][],
+ findings:[{id:1,title:'SSH brute force attempts',sev:'medium',resource:'bastion-host',time:'08:12'},{id:2,title:'Crypto-mining traffic',sev:'high',resource:'api-prod-02',time:'09:40'},{id:3,title:'S3 bucket made public',sev:'high',resource:'s3://demo-reports',time:'11:05'},{id:4,title:'Unusual API call region',sev:'low',resource:'iam/deploy-bot',time:'13:22'},{id:5,title:'Port scan detected',sev:'low',resource:'web-prod-01',time:'14:48'}] as Finding[],
+ logs:[{id:1,threat:'SSH brute force attempts',action:'Blocked source IP',result:'Success',time:'08:13'},{id:4,threat:'Unusual API call region',action:'Sent SNS alert',result:'Success',time:'13:23'},{id:5,threat:'Port scan detected',action:'Updated network ACL',result:'Success',time:'14:49'}] as Log[],
+ pending:[{id:2,threat:'Crypto-mining traffic',action:'Isolate EC2 instance',resource:'api-prod-02'},{id:3,threat:'S3 bucket made public',action:'Block public access',resource:'s3://demo-reports'}] as Pending[],
+};
+const incoming:[string,Sev,string][]=[['Root account login','high','iam/root'],['Failed console logins','medium','iam/intern'],['New security group rule','low','web-prod-01']];
+const PAGES=['Overview','Server Activity','Threat Detection','Response Logs','Manual Approval'];
+const ICONS=['▦','▤','⚠','↻','✔'];
+const color={low:'#22c55e',medium:'#f59e0b',high:'#ef4444'};
+const now=()=>new Date().toTimeString().slice(0,5);
+const load=()=>{try{return JSON.parse(localStorage.getItem('argus')||'{}')}catch{return{}}};
+const Badge=({s}:{s:Sev})=><span className="text-xs px-2 py-1 rounded-full font-semibold" style={{color:color[s],background:color[s]+'22'}}><span className="dot"/>{{low:'Low',medium:'Medium',high:'Serious'}[s]}</span>;
+const btn="px-4 py-2 rounded-full border border-[var(--line)] bg-[rgba(255,150,70,.14)] hover:border-[var(--acc)] text-sm";
+const primary="px-4 py-2 rounded-lg rounded-full [background:var(--pill)] text-[var(--ink)] font-semibold text-sm hover:shadow-[0_0_24px_rgba(255,150,60,.5)]";
+
+const Mark=()=><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fillRule="evenodd" d="M0 12a12 12 0 1 0 24 0a12 12 0 1 0-24 0ZM12 6Q13 11 18 12Q13 13 12 18Q11 13 6 12Q11 11 12 6Z"/></svg>;
+const Brand=({n}:{n:string})=><span aria-hidden="true" className="text-lg" dangerouslySetInnerHTML={{__html:`<i class="fa-brands fa-${n}"></i>`}}/>;
+const Bell=()=><svg className="mx-auto" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2 8 2 8H4s2-2 2-8M10 21h4"/></svg>;
+const FRAG=`precision highp float;uniform vec2 res,m;uniform float t;uniform int steps;
+float hash(vec3 p){return fract(sin(dot(p,vec3(12.99,78.23,37.72)))*43758.55);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);float a=hash(vec3(i,1.)),b=hash(vec3(i+vec2(1,0),1.)),c=hash(vec3(i+vec2(0,1),1.)),d=hash(vec3(i+1.,1.));return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);}
+void main(){vec2 uv=(gl_FragCoord.xy-.5*res)/min(res.x,res.y);uv=mat2(.99,-.14,.14,.99)*uv;
+ float d=19.-3.*(1.-exp(-t/14.)),el=.13+m.y*.05,az=m.x*.12;
+ vec3 p=d*vec3(sin(az)*cos(el),sin(el),cos(az)*cos(el)),fw=normalize(-p),rt=normalize(cross(fw,vec3(0,1,0))),up=cross(rt,fw);
+ vec3 v=normalize(fw*1.2+rt*uv.x+up*uv.y),col=vec3(0);vec3 hv=cross(p,v);float h2=dot(hv,hv),al=0.;bool in_=false;
+ for(int i=0;i<180;i++){if(i>=steps)break;float r=length(p);if(r<1.){in_=true;break;}if(r>30.&&dot(p,v)>0.)break;
+  float dt=clamp(.09*(r-.6),.04,1.4);vec3 o=p;v+=-1.5*h2*p/pow(r,5.)*dt;p+=v*dt;
+  col+=vec3(1.,.55,.2)*exp(-6.*abs(r-1.55))*dt*.045*(1.-al);
+  if(o.y*p.y<0.){vec3 q=mix(o,p,o.y/(o.y-p.y));float R=length(q.xz);
+   if(R>2.3&&R<10.){float a=atan(q.z,q.x)+t*2.2/pow(R,1.3);vec2 c=vec2(cos(a),sin(a))*3.;
+    float n=noise(c+R*3.1)*.55+noise(c*3.+R*8.)*.45;float k=smoothstep(2.3,3.,R)*(1.-smoothstep(5.,10.,R));
+    float dop=pow(1.+.55*dot(normalize(vec3(-q.z,0,q.x)),-normalize(v)),2.6);
+    vec3 e=mix(vec3(1.,.77,.42),vec3(1.,.36,.05),smoothstep(2.6,6.,R));e=mix(e,vec3(0.,.85,1.),smoothstep(5.5,9.,R)*.8);
+    float ring=.6+.4*sin(R*7.+n*4.);float w=k*(.25+1.4*n*n)*ring;col+=e*w*dop*1.5*(1.-al);al+=clamp(w,0.,.85)*(1.-al);}}}
+ if(!in_){vec3 n=normalize(v),g=floor(n*220.);float st=step(.996,hash(g));col+=(1.-al)*(st*(.4+.6*sin(t*2.+hash(g+3.)*30.))*vec3(.8,.9,1.)+vec3(.012,.018,.04)*(1.+noise(n.xy*4.)));}
+ col+=vec3(1.,.45,.1)*.035/(.15+dot(uv,uv)*6.)*(.85+.15*sin(t))*(in_?0.:1.);
+ gl_FragColor=vec4(1.-exp(-col*1.25),1.);}`;
+function BlackHole({motion}:{motion:boolean}){
+ const ref=useRef<HTMLCanvasElement>(null);
+ useEffect(()=>{const c=ref.current!,g=c.getContext('webgl');const fail=()=>{c.style.background='radial-gradient(circle,#000 14%,#FFC46B 15%,#FF8A2466 22%,transparent 45%)'};if(!g)return fail();
+  const pr=g.createProgram()!;[[g.VERTEX_SHADER,'attribute vec2 a;void main(){gl_Position=vec4(a,0,1);}'],[g.FRAGMENT_SHADER,FRAG]].forEach(([k,src]:any)=>{const sh=g.createShader(k)!;g.shaderSource(sh,src);g.compileShader(sh);g.attachShader(pr,sh)});g.linkProgram(pr);if(!g.getProgramParameter(pr,g.LINK_STATUS))return fail();g.useProgram(pr);
+  g.bindBuffer(g.ARRAY_BUFFER,g.createBuffer());g.bufferData(g.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),g.STATIC_DRAW);g.enableVertexAttribArray(0);g.vertexAttribPointer(0,2,g.FLOAT,false,0,0);
+  const u=(n:string)=>g.getUniformLocation(pr,n);const still=!motion||matchMedia('(prefers-reduced-motion:reduce)').matches;const small=innerWidth<700;
+  let q=Math.min(devicePixelRatio,1.5)*(small?.55:.7),f=0,last=0,slow=0,t0=0;const m=[0,0],to=[0,0];
+  const move=(e:PointerEvent)=>{to[0]=e.clientX/innerWidth-.5;to[1]=e.clientY/innerHeight-.5};
+  const draw=(now:number)=>{if(!still)f=requestAnimationFrame(draw);if(last&&now-last<32)return;t0=t0||now;
+   if(last&&now-last>55&&++slow>20&&q>.35){q*=.8;slow=0}last=now;
+   const w=Math.round(c.clientWidth*q),h=Math.round(c.clientHeight*q);if(c.width!==w||c.height!==h){c.width=w;c.height=h;g.viewport(0,0,w,h)}
+   m[0]+=(to[0]-m[0])*.05;m[1]+=(to[1]-m[1])*.05;g.uniform2f(u('res'),w,h);g.uniform2f(u('m'),m[0],m[1]);g.uniform1f(u('t'),still?20:(now-t0)/1000);g.uniform1i(u('steps'),small?100:160);g.drawArrays(g.TRIANGLES,0,3)};
+  const resize=()=>{if(still){last=0;f=requestAnimationFrame(draw)}};
+  if(!still)addEventListener('pointermove',move);addEventListener('resize',resize);f=requestAnimationFrame(draw);
+  return()=>{cancelAnimationFrame(f);removeEventListener('pointermove',move);removeEventListener('resize',resize)}},[motion]);
+ return <canvas ref={ref} className="absolute inset-0 w-full h-full -z-10" role="img" aria-label="Rotating black hole"/>;
+}
+function Count({n,motion}:{n:number;motion:boolean}){
+ const [v,set]=useState(motion?0:n);const first=useRef(true);
+ useEffect(()=>{if(!first.current||!motion||matchMedia('(prefers-reduced-motion:reduce)').matches){set(n);return}
+  let s=0,f=0;const step=(t:number)=>{s=s||t;const p=Math.min((t-s)/300,1);set(Math.round(n*p));if(p<1)f=requestAnimationFrame(step);else first.current=false};f=requestAnimationFrame(step);return()=>cancelAnimationFrame(f)},[n,motion]);
+ return <>{v}</>;
+}
+const Rows=({head,children}:{head:string[];children:React.ReactNode})=><div className="card overflow-x-auto"><table className="w-full text-sm text-left whitespace-nowrap [&_td]:p-3 [&_th]:p-3"><thead className="text-[var(--mut)]"><tr>{head.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody className="[&_tr]:border-t [&_tr]:border-[var(--line)]">{children}</tbody></table></div>;
+const Modal=({title,close,children}:{title:string;close:()=>void;children:React.ReactNode})=><div className="fixed inset-0 z-50 bg-black/60 grid place-items-center p-4" onClick={close}><div className="card page p-6 w-full max-w-sm" onClick={e=>e.stopPropagation()}><h2 className="font-semibold text-lg mb-3">{title}</h2><div className="text-sm space-y-2">{children}</div><button className={btn+' mt-4'} onClick={close}>Close</button></div></div>;
+
+function App(){
+ const [prefs,setPrefs]=useState({dark:true,motion:true,email:false,auto:true,autoLow:true,autoMed:true,sms:false,minSev:'low',mfa:false,timeout:'30',name:'Demo Analyst',phone:'',...load()});
+ useEffect(()=>{try{localStorage.setItem('argus',JSON.stringify(prefs))}catch{}},[prefs]);
+ const [user,setUser]=useState('');const [email,setEmail]=useState('analyst@argus.demo');const [pw,setPw]=useState('demo1234');const [err,setErr]=useState('');
+ const [page,setPage]=useState(0);const [slim,setSlim]=useState(innerWidth<700);
+ const [findings,setF]=useState(demoApi.findings);const [logs,setL]=useState(demoApi.logs);const [pending,setP]=useState(demoApi.pending);
+ const [notes,setNotes]=useState<string[]>(['2 actions are waiting for approval']);const [unread,setUnread]=useState(1);const [ring,setRing]=useState(0);
+ const [pop,setPop]=useState<''|'menu'|'bell'>('');const [modal,setModal]=useState('');const [panel,setPanel]=useState(false);
+ const [search,setSearch]=useState(false);const [closed,setClosed]=useState(false);const [q,setQ]=useState('');
+ const [form,setForm]=useState('');const [tab,setTab]=useState('User');const [hi,setHi]=useState(0);const [focus,setFocus]=useState(0);const [acct,setAcct]=useState('123456789012');const [iam,setIam]=useState('soc-analyst');const [code,setCode]=useState('');const [server,setServer]=useState('');const [busy,setBusy]=useState<Record<number,string>>({});const [toast,setToast]=useState('');
+ const next=useRef(6);const input=useRef<HTMLInputElement>(null);const top=useRef<HTMLDivElement>(null);
+ const openSearch=()=>{setSearch(true);setClosed(false);setHi(0);setTimeout(()=>input.current?.focus(),50)};
+ const shut=()=>{setSearch(false);setClosed(true);setQ('');input.current?.blur()};
+ const go=(i:number)=>{setPage(i);setPop('');setServer('')};
+ useEffect(()=>{const key=(e:KeyboardEvent)=>{if(!user){if(e.key==='Escape')setForm('');return}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openSearch()}if(e.key==='Escape'){setPop('');setPanel(false);setModal('');setServer('');shut()}};
+  const out=(e:MouseEvent)=>{if(!top.current?.contains(e.target as Node)){setPop('');setSearch(false);setQ('')}};
+  addEventListener('keydown',key);addEventListener('mousedown',out);return()=>{removeEventListener('keydown',key);removeEventListener('mousedown',out)}},[user]);
+ useEffect(()=>{if(!toast)return;const t=setTimeout(()=>setToast(''),2500);return()=>clearTimeout(t)},[toast]);
+
+ const simulate=()=>{const id=next.current++;const [title,sev,resource]=incoming[id%3];const time=now();
+  setF(f=>[{id,title,sev,resource,time,fresh:true},...f]);
+  if(prefs.auto&&((sev==='low'&&prefs.autoLow)||(sev==='medium'&&prefs.autoMed)))setL(l=>[...l,{id,threat:title,action:'Auto-contained',result:'Success',time}]);
+  else setP(p=>[...p,{id,threat:title,action:'Restrict access',resource}]);
+  const rank={low:1,medium:2,high:3};if(rank[sev]<rank[prefs.minSev as Sev]){setToast('New threat logged (below your alert level)');return}setNotes(n=>[`${title} on ${resource}`,...n]);setUnread(u=>u+1);setRing(r=>r+1);const via=[prefs.email&&'email',prefs.sms&&'SMS'].filter(Boolean).join(' and ');setToast(via?`New threat. Demo ${via} alert sent.`:'New threat detected')};
+ const decide=(p:Pending,ok:boolean)=>{setBusy(b=>({...b,[p.id]:'wait'}));setTimeout(()=>{setBusy(b=>({...b,[p.id]:ok?'ok':'no'}));setTimeout(()=>{
+  setP(a=>a.filter(x=>x.id!==p.id));setL(l=>[...l,{id:p.id,threat:p.threat,action:p.action,result:ok?'Approved and run':'Rejected',time:now()}])},800)},700)};
+
+ useEffect(()=>{if(!user)return;let t:any;const reset=()=>{clearTimeout(t);t=setTimeout(()=>{setUser('');setPanel(false);setModal('')},+prefs.timeout*60000)};const ev=['mousemove','keydown','click','touchstart'];ev.forEach(e=>addEventListener(e,reset));reset();return()=>{clearTimeout(t);ev.forEach(e=>removeEventListener(e,reset))}},[user,prefs.timeout]);
+ const root=`app ${prefs.dark?'':'light'} ${prefs.motion?'':'off'}`;
+ const enter=(who:string)=>{if(prefs.mfa&&code!=='123456')return setErr('Enter the 6-digit code. The demo code is 123456.');setErr('');setForm('');setCode('');setPage(0);setUser(who)};
+ const submit=()=>{if(form==='google')return enter('analyst@argus.demo');if(form==='iam'){if(!/^\d{12}$/.test(acct)||!iam||pw.length<4)return setErr('Enter a 12-digit account ID, a user name and a password.');return enter(iam)}if(!/^\S+@\S+\.\S+$/.test(email)||pw.length<4)return setErr('Enter a valid email and a password of 4+ characters.');enter(email)};
+ const field=(l:string,v:string,set:(x:string)=>void,t='text')=><label className="block">{l}<input type={t} value={v} onChange={e=>set(e.target.value)} onKeyDown={e=>e.key==='Enter'&&submit()} className="mt-1 w-full p-3 rounded-lg bg-[var(--bg)] border border-[var(--line)]"/></label>;
+ const open=(f:string)=>{setErr('');setCode('');setForm(f)};
+ const wide=btn+' flex items-center justify-center gap-3 py-3 backdrop-blur-md';
+ if(!user)return <div className={(prefs.motion?'':'off ')+"app login"}>
+  <BlackHole motion={prefs.motion}/>
+  <header><b className="rise flex items-center justify-center gap-2 text-lg tracking-[.4em]"><Mark/>ARGUS</b>
+   <h1 className="rise text-3xl sm:text-6xl font-bold mt-4" style={{animationDelay:'.1s'}}>SEE BEYOND THE THREAT.</h1>
+   <p className="rise mt-3 text-sm sm:text-base text-[#00D9FF]" style={{animationDelay:'.2s'}}>Intelligent Cloud Security Monitoring &amp; Automated Threat Response.</p></header>
+  <footer className="rise" style={{animationDelay:'.3s'}}><p className="mb-4 text-sm tracking-widest text-[#FFC46B]">Observe. Detect. Analyze. Respond.</p>
+   <div className="flex flex-col sm:flex-row items-center justify-center gap-3 [&>button]:w-64 sm:[&>button]:w-auto"><button className={wide} onClick={()=>open('google')}><Brand n="google"/>Sign in with Google</button><button className={wide} onClick={()=>open('iam')}><Brand n="aws"/>Sign in with AWS IAM</button><button className={wide} onClick={()=>open('email')}>Sign in with email</button></div></footer>
+  {form&&<Modal title={{google:'Google sign-in (Demo)',iam:'AWS IAM sign-in (Demo)',email:'Email sign-in (Demo)'}[form]!} close={()=>setForm('')}><div className="text-left space-y-3">
+   <p className="text-[var(--mut)]">Demo only. Don’t enter a real password.</p>
+   {form==='google'&&<p>Continue as analyst@argus.demo</p>}
+   {form==='iam'&&<>{field('Account ID',acct,setAcct)}{field('IAM user name',iam,setIam)}{field('Password',pw,setPw,'password')}</>}
+   {form==='email'&&<>{field('Email',email,setEmail,'email')}{field('Password',pw,setPw,'password')}</>}
+   {prefs.mfa&&field('Verification code (demo: 123456)',code,setCode)}
+   {err&&<p role="alert" className="text-red-400">{err}</p>}<button className={primary+' w-full'} onClick={submit}>Continue</button></div></Modal>}
+ </div>;
+
+ const sorted=[...findings].sort((a,b)=>b.id-a.id);
+ const buckets=[8,10,12,14,16,18,20,22,24].map(h=>findings.filter(f=>+f.time.slice(0,2)<h).length);
+ const max=Math.max(...buckets,1);
+ const pts=buckets.map((v,i)=>`${i*50},${110-v/max*100}`).join(' ');
+ const openSet=(t:string)=>{setTab(t);setPanel(true);setPop('')};
+ type Hit={l:string;k:string;kind:string;run:()=>void};
+ const index:Hit[]=[
+  ...PAGES.map((p,i)=>({l:p,kind:'Page',k:['home dashboard summary','servers ec2 cpu memory instance','threats findings alerts attack','logs history actions soar automated','approve reject pending requests'][i],run:()=>go(i)})),
+  ...[['User','profile name phone account password session timeout mfa'],['Notifications','email sms alerts severity'],['Cloud security','auto response rules block isolate'],['Interface','theme dark light animation']].map(([t,k])=>({l:t+' settings',kind:'Settings',k,run:()=>openSet(t)})),
+  ...demoApi.servers.map(v=>({l:v[0],kind:'Server',k:v[4]+' '+v[5],run:()=>{go(1);setServer(v[0])}})),
+  ...findings.map(f=>({l:`${f.title} on ${f.resource}`,kind:'Threat',k:f.sev+(f.sev==='high'?' serious':''),run:()=>{go(2);setFocus(f.id)}})),
+  {l:'Simulate a threat',kind:'Action',k:'test demo',run:simulate},{l:'Sign out',kind:'Action',k:'logout exit',run:()=>setModal('Sign Out')}];
+ const words=q.toLowerCase().split(/\s+/).filter(Boolean);
+ const found=index.filter(h=>words.every(w=>(h.l+' '+h.kind+' '+h.k).toLowerCase().includes(w)));
+ const hits=words.length?(found.length?found:index.slice(0,5)).slice(0,8):index.slice(0,9);
+ const pick=(h?:Hit)=>{if(h){shut();h.run()}};
+ const findingList=(items:Finding[])=><Rows head={['Finding','Severity','Resource','Time']}>{items.map(f=><tr key={f.id} className={f.fresh?'new':''} style={focus===f.id?{background:'rgba(255,150,40,.25)'}:undefined}><td>{f.title}</td><td><Badge s={f.sev}/></td><td>{f.resource}</td><td>{f.time}</td></tr>)}</Rows>;
+ const sel=demoApi.servers.find(s=>s[0]===server);
+ const drop=(on:boolean)=>`card t absolute right-0 top-12 z-40 p-2 shadow-2xl origin-top-right ${on?'opacity-100 scale-100':'opacity-0 scale-90 invisible'}`;
+
+ return <div className={root+' flex'}>
+  <aside className={`t shrink-0 border-r border-[var(--line)] p-2 ${slim?'w-16':'w-56'}`}>
+   <button className="h-12 w-full font-bold text-lg" title="Toggle sidebar" onClick={()=>setSlim(!slim)}><span className="flex items-center justify-center gap-2"><Mark/>{!slim&&'ARGUS'}</span></button>
+   <nav className="relative mt-3"><div className="t absolute inset-x-0 h-11 rounded-lg bg-[var(--acc)]/20" style={{transform:`translateY(${page*44}px)`}}/>
+    {PAGES.map((p,i)=><button key={p} title={p} aria-label={p} onClick={()=>go(i)} className="relative h-11 w-full flex items-center gap-3 px-3 text-sm overflow-hidden whitespace-nowrap"><span className="w-5">{ICONS[i]}</span>{!slim&&p}</button>)}</nav></aside>
+  <main className="flex-1 min-w-0">
+   <div ref={top} className="flex items-center justify-end gap-2 p-3 border-b border-[var(--line)] relative">
+    <span className="mr-auto text-xs text-[var(--mut)]">Demo data</span>
+    <div className="relative"><div className={`t flex items-center rounded-lg border border-[var(--line)] h-10 ${search?'w-44 sm:w-72':'w-10'} ${closed?'squash':''}`}>
+      <button className="w-10 shrink-0 text-lg" aria-label="Search (Ctrl+K)" onClick={()=>search?shut():openSearch()}>⌕</button>
+      <input ref={input} tabIndex={search?0:-1} value={q} onFocus={()=>setSearch(true)} onChange={e=>{setQ(e.target.value);setHi(0)}} onKeyDown={e=>{if(e.key==='ArrowDown'){e.preventDefault();setHi((hi+1)%hits.length)}if(e.key==='ArrowUp'){e.preventDefault();setHi((hi+hits.length-1)%hits.length)}if(e.key==='Enter')pick(hits[hi])}} placeholder="Where do you want to go?" aria-label="Search" className="bg-transparent min-w-0 w-full text-sm outline-none"/></div>
+     {search&&<div className="card !bg-[var(--bg)] absolute right-0 top-12 w-72 sm:w-80 z-40 p-1">{words.length>0&&!found.length&&<p className="p-2 text-xs text-[var(--mut)]">No exact match. Try one of these:</p>}{hits.map((h,i)=><button key={h.kind+h.l} onMouseEnter={()=>setHi(i)} onClick={()=>pick(h)} className={`flex justify-between gap-2 w-full text-left p-2 text-sm rounded ${i===hi?'bg-[var(--acc)]/25':''}`}><span>{h.l}</span><span className="text-xs text-[var(--mut)]">{h.kind}</span></button>)}</div>}</div>
+    <div className="relative"><button key={ring} className={`w-10 h-10 ${ring?'shake':''}`} aria-label="Notifications" onClick={()=>{setPop(pop==='bell'?'':'bell');setUnread(0)}}><Bell/>{unread>0&&<span className="absolute top-0 right-0 text-[10px] bg-red-500 text-white rounded-full px-1">{unread}</span>}</button>
+     <div className={drop(pop==='bell')+' w-64'}>{notes.length?notes.slice(0,5).map((n,i)=><button key={i} className="block text-left w-full p-2 text-sm" onClick={()=>go(2)}>{n}</button>):<p className="p-2 text-sm">No notifications.</p>}<button className={btn} onClick={()=>{setNotes([]);setUnread(0)}}>Clear all</button></div></div>
+    <div className="relative"><button className="w-10 h-10 rounded-full bg-[var(--acc)] text-black font-bold" aria-label="Account menu" onClick={()=>setPop(pop==='menu'?'':'menu')}>{(prefs.name||user)[0].toUpperCase()}</button>
+     <div className={drop(pop==='menu')+' w-44'}>{['My Profile','Settings','Notifications','Help','Sign Out'].map(m=><button key={m} className="block w-full text-left p-2 text-sm rounded hover:bg-[var(--acc)]/20" onClick={()=>{if(m==='Notifications'){setPop('bell');setUnread(0);return}setPop('');m==='Settings'?openSet('Interface'):m==='My Profile'?openSet('User'):setModal(m)}}>{m}</button>)}</div></div>
+   </div>
+   <div key={page} className="page p-4 space-y-4">
+    <div className="flex flex-wrap gap-2 justify-between"><h1 className="text-2xl font-bold">{PAGES[page]}</h1><button className={btn} onClick={simulate}>Simulate threat</button></div>
+    {page===0&&<><div className="grid gap-3 grid-cols-2 lg:grid-cols-4">{[['Servers',demoApi.servers.length,1],['Threats',findings.length,2],['Automated responses',logs.length,3],['Pending approvals',pending.length,4]].map(([l,n,i]:any)=><button key={l} onClick={()=>go(i)} className="card p-4 text-left hover:-translate-y-1 hover:shadow-xl"><div className="text-3xl font-bold"><Count n={n} motion={prefs.motion}/></div><div className="text-sm text-[var(--mut)]">{l}</div></button>)}</div>
+     <div className="grid gap-3 lg:grid-cols-2"><div className="card p-4"><h2 className="font-semibold mb-2">Threats over today (total)</h2><svg viewBox="-5 0 410 130" className="w-full"><polygon points={`0,110 ${pts} 400,110`} fill="var(--acc)" opacity=".14"/><polyline style={{filter:'drop-shadow(0 0 5px var(--acc))'}} key={pts} className="draw" pathLength={1} points={pts} fill="none" stroke="var(--acc)" strokeWidth="3"/>{buckets.map((v,i)=><text key={i} x={i*50} y="128" fontSize="10" textAnchor="middle" fill="var(--mut)">{8+i*2}h</text>)}</svg></div>
+      <div className="card p-4 space-y-3"><h2 className="font-semibold">By severity</h2>{(['high','medium','low'] as Sev[]).map(s=>{const n=findings.filter(f=>f.sev===s).length;return <div key={s} className="flex items-center gap-3"><span className="w-20"><Badge s={s}/></span><div className="t grow h-3 rounded" style={{width:`${n/findings.length*60}%`,background:color[s],boxShadow:`0 0 12px ${color[s]}88`}}/>{n}</div>})}</div></div>
+     <h2 className="font-semibold">Recent alerts</h2>{findingList(sorted.slice(0,4))}</>}
+    {page===1&&<><Rows head={['Server','Status','CPU','Memory','Security']}>{demoApi.servers.map(([n,st,c,m,sec])=><tr key={n} onClick={()=>setServer(n)} className="cursor-pointer hover:bg-[var(--acc)]/10"><td><button className="font-semibold">{n}</button></td><td style={{color:st==='Running'?color.low:'var(--mut)'}}><span className="dot"/>{st}</td>{[c,m].map((v,i)=><td key={i}>{v}%<span className="block w-24 h-1.5 mt-1 rounded bg-white/10"><span className="grow block h-full rounded" style={{width:v+'%',background:v>80?color.high:'#00D9FF'}}/></span></td>)}<td style={{color:sec==='Secure'?color.low:sec==='Watch'?color.medium:color.high}}>{sec}</td></tr>)}</Rows>
+     {sel&&<div className="card page p-4 text-sm"><div className="flex justify-between"><b>{sel[0]}</b><button aria-label="Close details" onClick={()=>setServer('')}>✕</button></div><p>{sel[5]}</p><p>Open findings: {findings.filter(f=>f.resource===sel[0]).map(f=>f.title).join(', ')||'none'}</p></div>}</>}
+    {page===2&&findingList(sorted)}
+    {page===3&&<Rows head={['Threat','Action','Result','Time']}>{[...logs].reverse().map(l=><tr key={l.id}><td>{l.threat}</td><td>{l.action}</td><td>{l.result}</td><td>{l.time}</td></tr>)}</Rows>}
+    {page===4&&(pending.length?pending.map(p=><div key={p.id} className="card page p-4 flex flex-wrap items-center gap-3"><div className="mr-auto"><b>{p.action}</b><div className="text-sm text-[var(--mut)]">{p.threat} on {p.resource}</div></div>
+      {busy[p.id]?<span className="w-10 text-center text-2xl" role="status">{busy[p.id]==='wait'?<span className="spin inline-block w-6 h-6 border-2 border-[var(--acc)] border-t-transparent rounded-full"/>:busy[p.id]==='ok'?<span className="text-green-500">✓</span>:<span className="text-red-500">✕</span>}</span>:<><button className={primary} onClick={()=>decide(p,true)}>Approve</button><button className={btn} onClick={()=>decide(p,false)}>Reject</button></>}</div>):<p className="card p-6">Nothing is waiting for approval.</p>)}
+   </div></main>
+  <div className={`fixed inset-0 z-40 bg-black/50 t ${panel?'':'opacity-0 invisible'}`} onClick={()=>setPanel(false)}/>
+  <div className={`card !bg-[var(--bg)] t fixed z-50 top-0 bottom-0 right-0 w-80 max-w-full overflow-y-auto p-5 space-y-4 text-sm ${panel?'':'translate-x-full invisible'}`} style={{paddingTop:'calc(20px + env(safe-area-inset-top,0px))'}}><div className="flex justify-between"><h2 className="font-semibold text-base">Settings</h2><button aria-label="Close settings" onClick={()=>setPanel(false)}>✕</button></div>
+   <div className="flex flex-wrap gap-2">{['User','Notifications','Cloud security','Interface'].map(t=><button key={t} className={t===tab?primary:btn} onClick={()=>setTab(t)}>{t}</button>)}</div>
+   {({User:[['name','Display name','text'],['phone','Phone number','tel'],['timeout','Sign out when idle','5,15,30,60'],['mfa','Verification code at sign-in (Demo)']],
+     Notifications:[['email','Email alerts (Demo)'],['sms','SMS alerts (Demo)'],['minSev','Alert me from severity','low,medium,high']],
+     'Cloud security':[['auto','Auto-response (Demo)'],['autoLow','Auto-contain low threats'],['autoMed','Auto-contain medium threats']],
+     Interface:[['dark','Dark theme'],['motion','Animations']]} as Record<string,string[][]>)[tab].map(([k,l,t])=>{const set=(v:any)=>setPrefs({...prefs,[k]:v});const field="bg-[var(--bg)] border border-[var(--line)] rounded-lg p-2";
+     return <label key={k} className="flex justify-between items-center gap-3">{l}{!t?<button role="switch" aria-label={l} aria-checked={prefs[k]} onClick={()=>set(!prefs[k])} className={`shrink-0 w-12 h-6 rounded-full p-1 ${prefs[k]?'bg-[var(--acc)]':'bg-slate-500'}`}><span key={String(prefs[k])} className={`squash t block w-4 h-4 bg-white rounded-full ${prefs[k]?'ml-6':''}`}/></button>:t.includes(',')?<select value={prefs[k]} onChange={e=>set(e.target.value)} className={field}>{t.split(',').map(o=><option key={o} value={o}>{k==='timeout'?o+' min':o==='high'?'serious':o}</option>)}</select>:<input type={t} value={prefs[k]} onChange={e=>set(e.target.value)} className={field+' w-40'}/>}</label>})}
+   {tab==='User'&&<p className="text-[var(--mut)]">Signed in as {user}</p>}{tab==='Cloud security'&&<p className="text-[var(--mut)]">Serious threats always wait for your approval.</p>}<p className="text-[var(--mut)]">Changes save automatically.</p></div>
+  {modal==='Help'&&<Modal title="Help" close={()=>setModal('')}><p>Ctrl+K opens search. Esc closes menus and panels.</p><p>Simulate threat adds a demo finding. Serious threats always wait for approval.</p></Modal>}
+  {modal==='Sign Out'&&<Modal title="Sign out of ARGUS?" close={()=>setModal('')}><p>You will return to the login page.</p><button className={primary} onClick={()=>{setModal('');setUser('')}}>Sign out</button></Modal>}
+  {toast&&<div role="status" className="card page fixed bottom-4 right-4 z-50 p-3 text-sm">{toast}</div>}
+ </div>;
+}
+ReactDOM.createRoot(document.getElementById('root')!).render(<App/>);
+</script>
+<script>
+const s=document.createElement('script');
+s.textContent=Babel.transform(document.getElementById('src').textContent,{filename:'app.tsx',presets:['typescript','react']}).code;
+document.body.appendChild(s);
+</script></body></html>
